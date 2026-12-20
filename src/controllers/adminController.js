@@ -6,6 +6,31 @@ import User from "../models/User.js";
 const SAFE_USER_FIELDS =
   "_id name email picture role isActive createdAt updatedAt";
 
+// True when the change would leave the system with no active Admin, i.e. it
+// targets the last remaining administrator. Demoting to "User" and setting
+// isActive to false are the only two transitions that can remove admin rights.
+const wouldRemoveLastAdmin = async (userId, { role, isActive }) => {
+  const target = await User.findById(userId).select("role isActive").lean();
+
+  if (!target || target.role !== "Admin" || !target.isActive) {
+    return false;
+  }
+
+  const removesAdminRights = role === "User" || isActive === false;
+
+  if (!removesAdminRights) {
+    return false;
+  }
+
+  const remainingActiveAdmins = await User.countDocuments({
+    role: "Admin",
+    isActive: true,
+    _id: { $ne: target._id },
+  });
+
+  return remainingActiveAdmins === 0;
+};
+
 // Get all registered users
 export const getAllUsers = async (req, res) => {
   try {
@@ -53,6 +78,17 @@ export const updateUserRole = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "You cannot change your own role.",
+      });
+    }
+
+    // Never allow the last active Admin to be demoted
+    if (
+      role === "User" &&
+      (await wouldRemoveLastAdmin(userId, { role }))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Cannot demote the last Admin.",
       });
     }
 
@@ -111,6 +147,17 @@ export const updateUserStatus = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "You cannot change your own account status.",
+      });
+    }
+
+    // Never allow the last active Admin to be deactivated
+    if (
+      isActive === false &&
+      (await wouldRemoveLastAdmin(userId, { isActive }))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Cannot deactivate the last Admin.",
       });
     }
 

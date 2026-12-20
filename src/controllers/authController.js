@@ -48,6 +48,18 @@ export const loginUser = async (req, res) => {
       },
     });
   } catch (error) {
+    // Unique index conflict: the email already belongs to another Firebase
+    // account, or a concurrent first login created the record.
+    if (error?.code === 11000) {
+      console.error("Login duplicate key error:", error.message);
+
+      return res.status(409).json({
+        success: false,
+        message:
+          "This account could not be linked. Please contact your administrator.",
+      });
+    }
+
     console.error("Login controller error:", error.message);
 
     return res.status(500).json({

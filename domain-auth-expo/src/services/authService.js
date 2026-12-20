@@ -1,11 +1,8 @@
 
-import axios from "axios";
 import { getIdToken, signOut } from "firebase/auth";
 import { auth } from "../config/firebase";
 
-// Backend API URL
-const API_URL =
-  process.env.EXPO_PUBLIC_API_URL || "http://localhost:5000/api";
+import apiClient, { API_URL } from "./apiClient";
 
 /**
  * Sends Firebase ID token to backend.
@@ -20,7 +17,7 @@ export const authenticateWithBackend = async (firebaseUser) => {
 
     const idToken = await getIdToken(firebaseUser);
 
-    const response = await axios.post(
+    const response = await apiClient.post(
       `${API_URL}/auth/login`,
       {},
       {
@@ -28,7 +25,6 @@ export const authenticateWithBackend = async (firebaseUser) => {
           Authorization: `Bearer ${idToken}`,
           "Content-Type": "application/json",
         },
-        timeout: 10000,
       }
     );
 
@@ -56,13 +52,12 @@ export const fetchDashboardData = async (firebaseUser) => {
 
     const idToken = await getIdToken(firebaseUser);
 
-    const response = await axios.get(
+    const response = await apiClient.get(
       `${API_URL}/user/dashboard`,
       {
         headers: {
           Authorization: `Bearer ${idToken}`,
         },
-        timeout: 10000,
       }
     );
 

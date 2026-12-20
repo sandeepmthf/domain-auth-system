@@ -2,12 +2,11 @@
 import React, { useEffect, useState } from "react";
 
 import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
   ActivityIndicator,
   Platform,
+  StyleSheet,
+  Text,
+  View,
 } from "react-native";
 
 import {
@@ -29,19 +28,36 @@ import {
   logoutUser,
 } from "./src/services/authService";
 
+import Brand from "./src/components/Brand";
+import Banner from "./src/components/ui/Banner";
+import Button from "./src/components/ui/Button";
+import LoginScreen from "./src/screens/LoginScreen";
 import DashboardScreen from "./src/screens/DashboardScreen";
 import AdminDashboard from "./src/screens/AdminDashboard";
+import { colors, radius, spacing } from "./src/theme";
 
 WebBrowser.maybeCompleteAuthSession();
 
 export default function App() {
   const [loading, setLoading] = useState(true);
+  const [authenticating, setAuthenticating] = useState(false);
   const [user, setUser] = useState(null);
   const [error, setError] = useState("");
 
-  // Google OAuth configuration for Android and iOS
+  // Google OAuth configuration.
+  // Web uses the web client. Native builds use the platform client IDs when
+  // they are configured; when absent the web client is used, which keeps
+  // Expo Go working without extra setup.
   const [request, response, promptAsync] = Google.useAuthRequest({
     webClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID,
+    androidClientId:
+      Platform.OS === "android"
+        ? process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID
+        : undefined,
+    iosClientId:
+      Platform.OS === "ios"
+        ? process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID
+        : undefined,
     scopes: ["openid", "profile", "email"],
   });
 
@@ -132,6 +148,7 @@ export default function App() {
   const handleWebSignIn = async () => {
     try {
       setError("");
+      setAuthenticating(true);
 
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
@@ -140,6 +157,8 @@ export default function App() {
           err.message ||
           "Google authentication failed."
       );
+    } finally {
+      setAuthenticating(false);
     }
   };
 
@@ -156,6 +175,7 @@ export default function App() {
     }
 
     setError("");
+    setAuthenticating(true);
 
     try {
       await promptAsync();
@@ -163,6 +183,8 @@ export default function App() {
       setError(
         err.message || "Unable to start Google Sign-In."
       );
+    } finally {
+      setAuthenticating(false);
     }
   };
 
@@ -182,11 +204,13 @@ export default function App() {
     }
   };
 
-  // Loading screen
+  // Session restoration / verification
   if (loading) {
     return (
-      <View style={styles.container}>
-        <ActivityIndicator size="large" color="#2563EB" />
+      <View style={styles.centerScreen}>
+        <Brand size="lg" />
+
+        <ActivityIndicator size="large" color={colors.primary} />
 
         <Text style={styles.loadingText}>
           Securing your session...
@@ -217,25 +241,20 @@ export default function App() {
 
     // Fail closed if backend returns an unexpected role
     return (
-      <View style={styles.container}>
-        <View style={styles.card}>
-          <Text style={styles.accessDeniedTitle}>
-            Access Denied
-          </Text>
+      <View style={styles.centerScreen}>
+        <View style={styles.deniedCard}>
+          <Banner
+            tone="error"
+            title="Access denied"
+            message="Your account does not have a recognized role. Please contact your administrator."
+          />
 
-          <Text style={styles.accessDeniedText}>
-            Your account does not have a recognized role.
-            Please contact your administrator.
-          </Text>
-
-          <TouchableOpacity
-            style={styles.loginButton}
+          <Button
+            title="Log out"
             onPress={handleLogout}
-          >
-            <Text style={styles.buttonText}>
-              Logout
-            </Text>
-          </TouchableOpacity>
+            variant="secondary"
+            fullWidth
+          />
         </View>
       </View>
     );
@@ -243,183 +262,37 @@ export default function App() {
 
   // Login screen
   return (
-    <View style={styles.container}>
-      <View style={styles.card}>
-        <View style={styles.logo}>
-          <Text style={styles.logoText}>D</Text>
-        </View>
-
-        <Text style={styles.title}>
-          Domain Auth System
-        </Text>
-
-        <Text style={styles.subtitle}>
-          Secure access using your official email account.
-        </Text>
-
-        <TouchableOpacity
-          style={[
-            styles.loginButton,
-            Platform.OS !== "web" &&
-              !request &&
-              styles.disabledButton,
-          ]}
-          onPress={handleLogin}
-          disabled={
-            Platform.OS !== "web" && !request
-          }
-          activeOpacity={0.85}
-        >
-          <Text style={styles.buttonText}>
-            Continue with Google
-          </Text>
-        </TouchableOpacity>
-
-        <Text style={styles.domainText}>
-          Only @hbplus.fit accounts are allowed.
-        </Text>
-
-        {error ? (
-          <View style={styles.errorContainer}>
-            <Text style={styles.error}>
-              {error}
-            </Text>
-          </View>
-        ) : null}
-      </View>
-
-      <Text style={styles.footer}>
-        Domain Auth System · Secure Workspace
-      </Text>
-    </View>
+    <LoginScreen
+      onLogin={handleLogin}
+      loading={authenticating}
+      error={error}
+      disabled={Platform.OS !== "web" && !request}
+      disabledReason="Google Sign-In is still starting. Please try again in a moment."
+    />
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  centerScreen: {
     flex: 1,
+    alignItems: "center",
     justifyContent: "center",
-    alignItems: "center",
-    backgroundColor: "#F1F5F9",
-    padding: 20,
+    backgroundColor: colors.background,
+    padding: spacing.lg,
+    gap: spacing.lg,
   },
-
-  card: {
-    width: "100%",
-    maxWidth: 440,
-    backgroundColor: "#FFFFFF",
-    padding: 35,
-    borderRadius: 18,
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: "#E8EDF5",
-    elevation: 4,
-    shadowColor: "#000000",
-    shadowOpacity: 0.06,
-    shadowRadius: 15,
-    shadowOffset: {
-      width: 0,
-      height: 5,
-    },
-  },
-
-  logo: {
-    width: 54,
-    height: 54,
-    borderRadius: 15,
-    backgroundColor: "#2563EB",
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: 20,
-  },
-
-  logoText: {
-    color: "#FFFFFF",
-    fontSize: 30,
-    fontWeight: "800",
-  },
-
-  title: {
-    fontSize: 26,
-    fontWeight: "800",
-    color: "#172033",
-    textAlign: "center",
-  },
-
-  subtitle: {
-    fontSize: 14,
-    color: "#64748B",
-    marginTop: 12,
-    marginBottom: 30,
-    textAlign: "center",
-    lineHeight: 21,
-  },
-
-  loginButton: {
-    backgroundColor: "#2563EB",
-    paddingVertical: 15,
-    paddingHorizontal: 25,
-    borderRadius: 9,
-    width: "100%",
-    alignItems: "center",
-  },
-
-  disabledButton: {
-    opacity: 0.5,
-  },
-
-  buttonText: {
-    color: "#FFFFFF",
-    fontSize: 15,
-    fontWeight: "700",
-  },
-
-  domainText: {
-    color: "#64748B",
-    fontSize: 12,
-    marginTop: 20,
-    textAlign: "center",
-  },
-
-  errorContainer: {
-    width: "100%",
-    backgroundColor: "#FEF2F2",
-    borderRadius: 9,
-    padding: 12,
-    marginTop: 20,
-  },
-
-  error: {
-    color: "#DC2626",
-    fontSize: 13,
-    textAlign: "center",
-    lineHeight: 19,
-  },
-
   loadingText: {
-    color: "#64748B",
     fontSize: 14,
-    marginTop: 15,
+    color: colors.textMuted,
   },
-
-  accessDeniedTitle: {
-    fontSize: 23,
-    fontWeight: "800",
-    color: "#DC2626",
-    marginBottom: 12,
-  },
-
-  accessDeniedText: {
-    fontSize: 14,
-    color: "#64748B",
-    textAlign: "center",
-    lineHeight: 22,
-    marginBottom: 25,
-  },
-
-  footer: {
-    color: "#94A3B8",
-    fontSize: 11,
-    marginTop: 25,
+  deniedCard: {
+    width: "100%",
+    maxWidth: 420,
+    gap: spacing.lg,
+    padding: spacing.xl,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.xl,
   },
 });

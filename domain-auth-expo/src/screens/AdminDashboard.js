@@ -1,33 +1,55 @@
-
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  TextInput,
-  ScrollView,
-  SafeAreaView,
-  StatusBar,
-  ActivityIndicator,
   Alert,
   Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
 } from "react-native";
 
+import AppShell from "../components/layout/AppShell";
+import UserTable from "../components/UserTable";
+import Banner from "../components/ui/Banner";
+import Button from "../components/ui/Button";
+import Card from "../components/ui/Card";
+import EmptyState from "../components/ui/EmptyState";
+import Input from "../components/ui/Input";
+import LoadingState from "../components/ui/LoadingState";
+import StatCard from "../components/ui/StatCard";
 import {
   fetchAllUsers,
   updateUserRole,
   updateUserStatus,
 } from "../services/adminService";
+import { colors, radius, spacing } from "../theme";
 
+const NAV_ITEMS = [
+  { id: "overview", label: "Overview" },
+  { id: "users", label: "User management" },
+];
+
+const FILTERS = ["All", "Active", "Inactive", "Admins", "Users"];
+
+/**
+ * Admin dashboard.
+ *
+ * All authorisation decisions are made by the backend. This screen only
+ * renders what the API returns and hides controls the server would reject
+ * (the administrator's own row). The last-active-Admin protection stays
+ * enforced server-side; any rejection surfaces here as an error banner.
+ */
 export default function AdminDashboard({ user, onLogout }) {
+  const [activeNav, setActiveNav] = useState("overview");
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState(null);
   const [updatingUserId, setUpdatingUserId] = useState(null);
 
   const loadUsers = useCallback(async (isRefresh = false) => {
@@ -54,7 +76,7 @@ export default function AdminDashboard({ user, onLogout }) {
     loadUsers();
   }, [loadUsers]);
 
-  // Dashboard statistics
+  // Statistics derived from real API data only
   const stats = useMemo(() => {
     return {
       total: users.length,
@@ -85,1034 +107,398 @@ export default function AdminDashboard({ user, onLogout }) {
     });
   }, [users, search, filter]);
 
-  const showMessage = (title, message) => {
+  /**
+   * Confirmation gate for every sensitive administrative action.
+   * Native uses Alert; web uses a blocking confirm.
+   */
+  const confirmAction = (title, message, onConfirm, destructive = false) => {
     if (Platform.OS === "web") {
-      window.alert(`${title}\n\n${message}`);
-    } else {
-      Alert.alert(title, message);
+      const confirmed = window.confirm(`${title}\n\n${message}`);
+
+      if (confirmed) onConfirm();
+      return;
     }
+
+    Alert.alert(title, message, [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Confirm",
+        style: destructive ? "destructive" : "default",
+        onPress: onConfirm,
+      },
+    ]);
   };
 
   // Change a user's role
-  const handleRoleChange = async (targetUser, newRole) => {
+  const handleRoleChange = (targetUser, newRole) => {
     if (targetUser.role === newRole) return;
 
-    const performUpdate = async () => {
-      try {
-        setUpdatingUserId(targetUser._id);
+    confirmAction(
+      "Change user role",
+      `Change ${targetUser.name}'s role to ${newRole}?`,
+      async () => {
+        try {
+          setUpdatingUserId(targetUser._id);
+          setNotice(null);
 
-        const response = await updateUserRole(
-          targetUser._id,
-          newRole
-        );
+          const response = await updateUserRole(
+            targetUser._id,
+            newRole
+          );
 
-        setUsers((previousUsers) =>
-          previousUsers.map((item) =>
-            item._id === targetUser._id
-              ? response.user
-              : item
-          )
-        );
+          setUsers((previousUsers) =>
+            previousUsers.map((item) =>
+              item._id === targetUser._id ? response.user : item
+            )
+          );
 
-        showMessage(
-          "Role updated",
-          `${targetUser.name}'s role is now ${newRole}.`
-        );
-      } catch (err) {
-        showMessage("Update failed", err.message);
-      } finally {
-        setUpdatingUserId(null);
+          setNotice({
+            tone: "success",
+            title: "Role updated",
+            message: `${targetUser.name}'s role is now ${newRole}.`,
+          });
+        } catch (err) {
+          setNotice({
+            tone: "error",
+            title: "Update failed",
+            message: err.message,
+          });
+        } finally {
+          setUpdatingUserId(null);
+        }
       }
-    };
-
-    if (Platform.OS === "web") {
-      const confirmed = window.confirm(
-        `Change ${targetUser.name}'s role to ${newRole}?`
-      );
-
-      if (confirmed) await performUpdate();
-    } else {
-      Alert.alert(
-        "Change user role",
-        `Change ${targetUser.name}'s role to ${newRole}?`,
-        [
-          { text: "Cancel", style: "cancel" },
-          {
-            text: "Confirm",
-            onPress: performUpdate,
-          },
-        ]
-      );
-    }
-  };
-
-  // Activate or deactivate an account
-  const handleStatusChange = async (targetUser) => {
-    const newStatus = !targetUser.isActive;
-
-    const action = newStatus ? "activate" : "deactivate";
-
-    const performUpdate = async () => {
-      try {
-        setUpdatingUserId(targetUser._id);
-
-        const response = await updateUserStatus(
-          targetUser._id,
-          newStatus
-        );
-
-        setUsers((previousUsers) =>
-          previousUsers.map((item) =>
-            item._id === targetUser._id
-              ? response.user
-              : item
-          )
-        );
-
-        showMessage(
-          "Account updated",
-          `${targetUser.name}'s account has been ${newStatus ? "activated" : "deactivated"}.`
-        );
-      } catch (err) {
-        showMessage("Update failed", err.message);
-      } finally {
-        setUpdatingUserId(null);
-      }
-    };
-
-    if (Platform.OS === "web") {
-      const confirmed = window.confirm(
-        `Are you sure you want to ${action} ${targetUser.name}'s account?`
-      );
-
-      if (confirmed) await performUpdate();
-    } else {
-      Alert.alert(
-        `${newStatus ? "Activate" : "Deactivate"} account`,
-        `Are you sure you want to ${action} ${targetUser.name}'s account?`,
-        [
-          { text: "Cancel", style: "cancel" },
-          {
-            text: "Confirm",
-            style: newStatus ? "default" : "destructive",
-            onPress: performUpdate,
-          },
-        ]
-      );
-    }
-  };
-
-  const initial = (name) =>
-    (name || "U").charAt(0).toUpperCase();
-
-  const renderStatCard = (title, value, description, color) => (
-    <View style={styles.statCard} key={title}>
-      <View style={[styles.statIcon, { backgroundColor: color + "15" }]}>
-        <View style={[styles.statDot, { backgroundColor: color }]} />
-      </View>
-
-      <Text style={styles.statValue}>{value}</Text>
-      <Text style={styles.statTitle}>{title}</Text>
-      <Text style={styles.statDescription}>{description}</Text>
-    </View>
-  );
-
-  const renderUser = (item) => {
-    const isUpdating = updatingUserId === item._id;
-
-    return (
-      <View style={styles.userCard} key={item._id}>
-        <View style={styles.userTop}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>
-              {initial(item.name)}
-            </Text>
-          </View>
-
-          <View style={styles.userDetails}>
-            <Text style={styles.userName} numberOfLines={1}>
-              {item.name || "Unknown User"}
-            </Text>
-
-            <Text style={styles.userEmail} numberOfLines={1}>
-              {item.email}
-            </Text>
-          </View>
-
-          <View
-            style={[
-              styles.statusBadge,
-              item.isActive
-                ? styles.activeBadge
-                : styles.inactiveBadge,
-            ]}
-          >
-            <Text
-              style={[
-                styles.statusText,
-                item.isActive
-                  ? styles.activeText
-                  : styles.inactiveText,
-              ]}
-            >
-              {item.isActive ? "Active" : "Inactive"}
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.userDivider} />
-
-        <View style={styles.userActions}>
-          <View>
-            <Text style={styles.actionLabel}>ACCOUNT ROLE</Text>
-
-            <View
-              style={[
-                styles.roleBadge,
-                item.role === "Admin"
-                  ? styles.adminRoleBadge
-                  : styles.userRoleBadge,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.roleText,
-                  item.role === "Admin"
-                    ? styles.adminRoleText
-                    : styles.userRoleText,
-                ]}
-              >
-                {item.role}
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.actionButtons}>
-            <TouchableOpacity
-              style={styles.roleButton}
-              disabled={isUpdating}
-              onPress={() =>
-                handleRoleChange(
-                  item,
-                  item.role === "Admin" ? "User" : "Admin"
-                )
-              }
-            >
-              <Text style={styles.roleButtonText}>
-                {item.role === "Admin"
-                  ? "Make User"
-                  : "Make Admin"}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.statusButton,
-                item.isActive
-                  ? styles.deactivateButton
-                  : styles.activateButton,
-              ]}
-              disabled={isUpdating}
-              onPress={() => handleStatusChange(item)}
-            >
-              <Text
-                style={[
-                  styles.statusButtonText,
-                  item.isActive
-                    ? styles.deactivateText
-                    : styles.activateText,
-                ]}
-              >
-                {isUpdating
-                  ? "Updating..."
-                  : item.isActive
-                    ? "Deactivate"
-                    : "Activate"}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </View>
     );
   };
 
-  return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar
-        barStyle="dark-content"
-        backgroundColor="#F8FAFC"
-      />
+  // Activate or deactivate an account
+  const handleStatusChange = (targetUser) => {
+    const newStatus = !targetUser.isActive;
+    const action = newStatus ? "activate" : "deactivate";
 
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Header */}
-        <View style={styles.header}>
-          <View style={styles.brandContainer}>
-            <View style={styles.logo}>
-              <Text style={styles.logoText}>D</Text>
-            </View>
+    confirmAction(
+      `${newStatus ? "Activate" : "Deactivate"} account`,
+      `Are you sure you want to ${action} ${targetUser.name}'s account?`,
+      async () => {
+        try {
+          setUpdatingUserId(targetUser._id);
+          setNotice(null);
 
-            <View>
-              <Text style={styles.brandName}>Domain Auth</Text>
-              <Text style={styles.brandSubtitle}>
-                ADMINISTRATION
-              </Text>
-            </View>
+          const response = await updateUserStatus(
+            targetUser._id,
+            newStatus
+          );
+
+          setUsers((previousUsers) =>
+            previousUsers.map((item) =>
+              item._id === targetUser._id ? response.user : item
+            )
+          );
+
+          setNotice({
+            tone: "success",
+            title: "Account updated",
+            message: `${targetUser.name}'s account has been ${
+              newStatus ? "activated" : "deactivated"
+            }.`,
+          });
+        } catch (err) {
+          setNotice({
+            tone: "error",
+            title: "Update failed",
+            message: err.message,
+          });
+        } finally {
+          setUpdatingUserId(null);
+        }
+      },
+      !newStatus
+    );
+  };
+
+  const renderOverview = () => (
+    <>
+      <View>
+        <Text style={styles.pageTitle}>Organization overview</Text>
+
+        <Text style={styles.pageSubtitle}>
+          Live statistics from registered accounts.
+        </Text>
+      </View>
+
+      {loading ? (
+        <Card>
+          <LoadingState label="Loading organization data..." />
+        </Card>
+      ) : (
+        <>
+          <View style={styles.statsGrid}>
+            <StatCard
+              label="Total users"
+              value={stats.total}
+              description="Registered accounts"
+              tone="primary"
+            />
+
+            <StatCard
+              label="Active users"
+              value={stats.active}
+              description="Enabled accounts"
+              tone="success"
+            />
+
+            <StatCard
+              label="Administrators"
+              value={stats.admins}
+              description="Accounts with admin access"
+              tone="warning"
+            />
+
+            <StatCard
+              label="Inactive users"
+              value={stats.inactive}
+              description="Disabled accounts"
+              tone="danger"
+            />
           </View>
 
-          <TouchableOpacity
-            style={styles.logoutButton}
-            onPress={onLogout}
+          <Card
+            title="User management"
+            description="Search accounts, change roles and control access."
+            headerRight={
+              <Button
+                title="Manage users"
+                size="sm"
+                onPress={() => setActiveNav("users")}
+              />
+            }
           >
-            <Text style={styles.logoutText}>Logout</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Welcome */}
-        <View style={styles.welcomeSection}>
-          <Text style={styles.eyebrow}>ADMINISTRATION</Text>
-          <Text style={styles.pageTitle}>Admin Dashboard</Text>
-
-          <Text style={styles.pageDescription}>
-            Manage registered users and organization access.
-          </Text>
-        </View>
-
-        {/* Admin Profile */}
-        <View style={styles.adminWelcomeCard}>
-          <View style={styles.adminWelcomeIcon}>
-            <Text style={styles.adminWelcomeIconText}>A</Text>
-          </View>
-
-          <View style={styles.adminWelcomeDetails}>
-            <Text style={styles.adminWelcomeTitle}>
-              Welcome, {user?.name || "Administrator"}
+            <Text style={styles.cardBody}>
+              {stats.total} registered {stats.total === 1 ? "account" : "accounts"} ·{" "}
+              {stats.admins} {stats.admins === 1 ? "administrator" : "administrators"} ·{" "}
+              {stats.inactive} inactive
             </Text>
-            <Text style={styles.adminWelcomeEmail}>
-              {user?.email}
-            </Text>
-          </View>
+          </Card>
+        </>
+      )}
+    </>
+  );
 
-          <View style={styles.adminLabel}>
-            <Text style={styles.adminLabelText}>ADMIN</Text>
-          </View>
+  const renderUsers = () => (
+    <>
+      <View>
+        <Text style={styles.pageTitle}>User management</Text>
+
+        <Text style={styles.pageSubtitle}>
+          Search accounts, change roles and control access.
+        </Text>
+      </View>
+
+      {notice ? (
+        <Banner
+          tone={notice.tone}
+          title={notice.title}
+          message={notice.message}
+        />
+      ) : null}
+
+      <Card padded={false}>
+        <View style={styles.toolbar}>
+          <Input
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Search by name or email..."
+            accessibilityLabel="Search users by name or email"
+            style={styles.searchField}
+          />
+
+          <Button
+            title={refreshing ? "Refreshing..." : "Refresh"}
+            variant="secondary"
+            size="sm"
+            disabled={refreshing}
+            onPress={() => loadUsers(true)}
+          />
         </View>
 
-        {/* Statistics */}
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>
-            Organization Overview
-          </Text>
-          <Text style={styles.sectionSubtitle}>
-            Current registered account statistics
-          </Text>
-        </View>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filterRow}
+        >
+          {FILTERS.map((item) => {
+            const selected = filter === item;
 
-        {loading ? (
-          <View style={styles.centerLoader}>
-            <ActivityIndicator size="large" color="#2563EB" />
-            <Text style={styles.loaderText}>
-              Loading organization data...
-            </Text>
+            return (
+              <Pressable
+                key={item}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                onPress={() => setFilter(item)}
+                style={({ pressed }) => [
+                  styles.filterPill,
+                  selected && styles.filterPillActive,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.filterText,
+                    selected && styles.filterTextActive,
+                  ]}
+                >
+                  {item}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+
+        {error ? (
+          <View style={styles.sectionBody}>
+            <Banner
+              tone="error"
+              title="Unable to load users"
+              message={error}
+              actionLabel="Try again"
+              onAction={() => loadUsers()}
+            />
           </View>
+        ) : loading ? (
+          <LoadingState label="Loading users..." />
+        ) : filteredUsers.length === 0 ? (
+          <EmptyState
+            title="No users found"
+            description="Try a different search term or filter."
+            actionLabel={
+              search || filter !== "All" ? "Clear filters" : undefined
+            }
+            onAction={
+              search || filter !== "All"
+                ? () => {
+                    setSearch("");
+                    setFilter("All");
+                  }
+                : undefined
+            }
+          />
         ) : (
           <>
-            <View style={styles.statsGrid}>
-              {renderStatCard(
-                "Total Users",
-                stats.total,
-                "Registered accounts",
-                "#2563EB"
-              )}
+            <UserTable
+              users={filteredUsers}
+              currentUserEmail={user?.email}
+              updatingUserId={updatingUserId}
+              onRoleChange={handleRoleChange}
+              onStatusChange={handleStatusChange}
+            />
 
-              {renderStatCard(
-                "Active Users",
-                stats.active,
-                "Enabled accounts",
-                "#16A34A"
-              )}
-
-              {renderStatCard(
-                "Inactive Users",
-                stats.inactive,
-                "Disabled accounts",
-                "#DC2626"
-              )}
-
-              {renderStatCard(
-                "Administrators",
-                stats.admins,
-                "Admin accounts",
-                "#9333EA"
-              )}
-            </View>
-
-            {/* User Management */}
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>
-                User Management
-              </Text>
-
-              <Text style={styles.sectionSubtitle}>
-                Search, manage roles and control account access.
-              </Text>
-            </View>
-
-            <View style={styles.managementCard}>
-              <View style={styles.searchBox}>
-                <Text style={styles.searchIcon}>⌕</Text>
-
-                <TextInput
-                  style={styles.searchInput}
-                  placeholder="Search by name or email..."
-                  placeholderTextColor="#94A3B8"
-                  value={search}
-                  onChangeText={setSearch}
-                  autoCapitalize="none"
-                />
-
-                {search.length > 0 && (
-                  <TouchableOpacity onPress={() => setSearch("")}>
-                    <Text style={styles.clearSearch}>Clear</Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.filterContainer}
-              >
-                {["All", "Active", "Inactive", "Admins", "Users"].map(
-                  (item) => (
-                    <TouchableOpacity
-                      key={item}
-                      style={[
-                        styles.filterButton,
-                        filter === item && styles.selectedFilter,
-                      ]}
-                      onPress={() => setFilter(item)}
-                    >
-                      <Text
-                        style={[
-                          styles.filterText,
-                          filter === item && styles.selectedFilterText,
-                        ]}
-                      >
-                        {item}
-                      </Text>
-                    </TouchableOpacity>
-                  )
-                )}
-              </ScrollView>
-
-              <View style={styles.listHeader}>
-                <Text style={styles.listTitle}>
-                  Registered Accounts
-                </Text>
-
-                <TouchableOpacity
-                  style={styles.refreshButton}
-                  onPress={() => loadUsers(true)}
-                  disabled={refreshing}
-                >
-                  {refreshing ? (
-                    <ActivityIndicator
-                      size="small"
-                      color="#2563EB"
-                    />
-                  ) : (
-                    <Text style={styles.refreshText}>
-                      Refresh
-                    </Text>
-                  )}
-                </TouchableOpacity>
-              </View>
-
-              {error ? (
-                <View style={styles.errorBox}>
-                  <Text style={styles.errorText}>{error}</Text>
-
-                  <TouchableOpacity
-                    style={styles.retryButton}
-                    onPress={() => loadUsers()}
-                  >
-                    <Text style={styles.retryText}>Try again</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : filteredUsers.length === 0 ? (
-                <View style={styles.emptyState}>
-                  <Text style={styles.emptyTitle}>
-                    No users found
-                  </Text>
-
-                  <Text style={styles.emptyDescription}>
-                    Try changing your search or filter.
-                  </Text>
-                </View>
-              ) : (
-                filteredUsers.map(renderUser)
-              )}
-
-              <Text style={styles.resultCount}>
+            <View style={styles.resultBar}>
+              <Text style={styles.resultText}>
                 Showing {filteredUsers.length} of {users.length} accounts
               </Text>
             </View>
           </>
         )}
+      </Card>
+    </>
+  );
 
-        <Text style={styles.footer}>
-          Domain Auth System · Secure Administration
-        </Text>
-      </ScrollView>
-    </SafeAreaView>
+  return (
+    <AppShell
+      navItems={NAV_ITEMS}
+      activeNav={activeNav}
+      onNavChange={setActiveNav}
+      title={activeNav === "users" ? "User management" : "Overview"}
+      subtitle="Administration"
+      user={user}
+      onLogout={onLogout}
+    >
+      {activeNav === "users" ? renderUsers() : renderOverview()}
+    </AppShell>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#F8FAFC",
-  },
-
-  scrollContent: {
-    width: "100%",
-    maxWidth: 1100,
-    alignSelf: "center",
-    paddingHorizontal: 24,
-    paddingTop: 20,
-    paddingBottom: 45,
-  },
-
-  header: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 45,
-  },
-
-  brandContainer: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-
-  logo: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
-    backgroundColor: "#2563EB",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-
-  logoText: {
-    color: "#FFFFFF",
-    fontSize: 23,
-    fontWeight: "800",
-  },
-
-  brandName: {
-    fontSize: 17,
-    fontWeight: "800",
-    color: "#172033",
-  },
-
-  brandSubtitle: {
-    fontSize: 9,
-    fontWeight: "700",
-    color: "#94A3B8",
-    letterSpacing: 1.5,
-    marginTop: 3,
-  },
-
-  logoutButton: {
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-    borderRadius: 9,
-  },
-
-  logoutText: {
-    color: "#DC2626",
-    fontSize: 13,
-    fontWeight: "700",
-  },
-
-  welcomeSection: {
-    marginBottom: 24,
-  },
-
-  eyebrow: {
-    color: "#2563EB",
-    fontSize: 11,
-    fontWeight: "800",
-    letterSpacing: 2,
-    marginBottom: 10,
-  },
-
   pageTitle: {
-    fontSize: 32,
-    fontWeight: "800",
-    color: "#172033",
+    fontSize: 22,
+    fontWeight: "700",
+    color: colors.text,
+    lineHeight: 28,
   },
-
-  pageDescription: {
+  pageSubtitle: {
+    marginTop: 4,
     fontSize: 14,
-    color: "#64748B",
-    marginTop: 8,
-  },
-
-  adminWelcomeCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#FFFFFF",
-    padding: 20,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: "#E8EDF5",
-  },
-
-  adminWelcomeIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 14,
-    backgroundColor: "#F3E8FF",
-    justifyContent: "center",
-    alignItems: "center",
-    marginRight: 14,
-  },
-
-  adminWelcomeIconText: {
-    color: "#7E22CE",
-    fontSize: 23,
-    fontWeight: "800",
-  },
-
-  adminWelcomeDetails: {
-    flex: 1,
-  },
-
-  adminWelcomeTitle: {
-    color: "#172033",
-    fontSize: 15,
-    fontWeight: "800",
-  },
-
-  adminWelcomeEmail: {
-    color: "#64748B",
-    fontSize: 12,
-    marginTop: 5,
-  },
-
-  adminLabel: {
-    backgroundColor: "#F3E8FF",
-    paddingVertical: 7,
-    paddingHorizontal: 12,
-    borderRadius: 20,
-  },
-
-  adminLabelText: {
-    color: "#7E22CE",
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 1,
-  },
-
-  sectionHeader: {
-    marginTop: 35,
-    marginBottom: 17,
-  },
-
-  sectionTitle: {
-    fontSize: 19,
-    fontWeight: "800",
-    color: "#172033",
-  },
-
-  sectionSubtitle: {
-    fontSize: 13,
-    color: "#64748B",
-    marginTop: 5,
+    color: colors.textSecondary,
   },
 
   statsGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 14,
+    gap: spacing.lg,
   },
 
-  statCard: {
-    flexGrow: 1,
-    flexBasis: 210,
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: "#E8EDF5",
-    borderRadius: 16,
-    padding: 20,
-    minHeight: 155,
-  },
-
-  statIcon: {
-    width: 30,
-    height: 30,
-    borderRadius: 9,
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: 12,
-  },
-
-  statDot: {
-    width: 9,
-    height: 9,
-    borderRadius: 5,
-  },
-
-  statValue: {
-    fontSize: 27,
-    fontWeight: "800",
-    color: "#172033",
-  },
-
-  statTitle: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#334155",
-    marginTop: 4,
-  },
-
-  statDescription: {
-    fontSize: 11,
-    color: "#94A3B8",
-    marginTop: 5,
-  },
-
-  managementCard: {
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: "#E8EDF5",
-    borderRadius: 16,
-    padding: 20,
-  },
-
-  searchBox: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#F8FAFC",
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    borderRadius: 10,
-    paddingHorizontal: 13,
-    height: 46,
-  },
-
-  searchIcon: {
-    fontSize: 24,
-    color: "#64748B",
-    marginRight: 10,
-  },
-
-  searchInput: {
-    flex: 1,
-    fontSize: 13,
-    color: "#172033",
-    outlineStyle: "none",
-  },
-
-  clearSearch: {
-    color: "#2563EB",
-    fontSize: 12,
-    fontWeight: "700",
-  },
-
-  filterContainer: {
-    flexDirection: "row",
-    gap: 8,
-    paddingVertical: 17,
-  },
-
-  filterButton: {
-    paddingVertical: 8,
-    paddingHorizontal: 15,
-    borderRadius: 20,
-    backgroundColor: "#F1F5F9",
-  },
-
-  selectedFilter: {
-    backgroundColor: "#2563EB",
-  },
-
-  filterText: {
-    fontSize: 12,
-    color: "#64748B",
-    fontWeight: "700",
-  },
-
-  selectedFilterText: {
-    color: "#FFFFFF",
-  },
-
-  listHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingVertical: 15,
-    borderTopWidth: 1,
-    borderTopColor: "#EDF1F6",
-  },
-
-  listTitle: {
+  cardBody: {
     fontSize: 14,
-    fontWeight: "800",
-    color: "#172033",
+    color: colors.textSecondary,
+    lineHeight: 21,
   },
 
-  refreshButton: {
-    padding: 8,
-  },
-
-  refreshText: {
-    color: "#2563EB",
-    fontSize: 12,
-    fontWeight: "700",
-  },
-
-  userCard: {
-    borderWidth: 1,
-    borderColor: "#EDF1F6",
-    borderRadius: 13,
-    padding: 15,
-    marginBottom: 12,
-  },
-
-  userTop: {
+  toolbar: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-end",
+    gap: spacing.md,
+    padding: spacing.xl,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
   },
-
-  avatar: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: "#DBEAFE",
-    justifyContent: "center",
-    alignItems: "center",
-    marginRight: 12,
-  },
-
-  avatarText: {
-    fontSize: 17,
-    fontWeight: "800",
-    color: "#2563EB",
-  },
-
-  userDetails: {
+  searchField: {
     flex: 1,
-    marginRight: 8,
+    minWidth: 0,
   },
 
-  userName: {
-    fontSize: 13,
-    fontWeight: "800",
-    color: "#172033",
-  },
-
-  userEmail: {
-    fontSize: 11,
-    color: "#64748B",
-    marginTop: 4,
-  },
-
-  statusBadge: {
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 20,
-  },
-
-  activeBadge: {
-    backgroundColor: "#ECFDF5",
-  },
-
-  inactiveBadge: {
-    backgroundColor: "#FEF2F2",
-  },
-
-  statusText: {
-    fontSize: 10,
-    fontWeight: "800",
-  },
-
-  activeText: {
-    color: "#15803D",
-  },
-
-  inactiveText: {
-    color: "#DC2626",
-  },
-
-  userDivider: {
-    height: 1,
-    backgroundColor: "#EDF1F6",
-    marginVertical: 15,
-  },
-
-  userActions: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: 12,
-  },
-
-  actionLabel: {
-    color: "#94A3B8",
-    fontSize: 9,
-    fontWeight: "800",
-    letterSpacing: 1,
-    marginBottom: 7,
-  },
-
-  roleBadge: {
-    alignSelf: "flex-start",
-    paddingVertical: 6,
-    paddingHorizontal: 11,
-    borderRadius: 20,
-  },
-
-  adminRoleBadge: {
-    backgroundColor: "#F3E8FF",
-  },
-
-  userRoleBadge: {
-    backgroundColor: "#EFF6FF",
-  },
-
-  roleText: {
-    fontSize: 11,
-    fontWeight: "800",
-  },
-
-  adminRoleText: {
-    color: "#7E22CE",
-  },
-
-  userRoleText: {
-    color: "#2563EB",
-  },
-
-  actionButtons: {
-    flexDirection: "row",
-    flexWrap: "wrap",
+  filterRow: {
     gap: 8,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
   },
-
-  roleButton: {
+  filterPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: radius.full,
     borderWidth: 1,
-    borderColor: "#BFDBFE",
-    backgroundColor: "#EFF6FF",
-    paddingVertical: 9,
-    paddingHorizontal: 12,
-    borderRadius: 8,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
   },
-
-  roleButtonText: {
-    color: "#2563EB",
-    fontSize: 11,
-    fontWeight: "700",
+  filterPillActive: {
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primaryBorder,
   },
-
-  statusButton: {
-    paddingVertical: 9,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-  },
-
-  deactivateButton: {
-    backgroundColor: "#FEF2F2",
-  },
-
-  activateButton: {
-    backgroundColor: "#ECFDF5",
-  },
-
-  statusButtonText: {
-    fontSize: 11,
-    fontWeight: "700",
-  },
-
-  deactivateText: {
-    color: "#DC2626",
-  },
-
-  activateText: {
-    color: "#15803D",
-  },
-
-  centerLoader: {
-    paddingVertical: 45,
-    alignItems: "center",
-  },
-
-  loaderText: {
-    color: "#64748B",
+  filterText: {
     fontSize: 13,
-    marginTop: 12,
+    fontWeight: "600",
+    color: colors.textSecondary,
+  },
+  filterTextActive: {
+    color: colors.primary,
+  },
+  pressed: {
+    opacity: 0.8,
   },
 
-  errorBox: {
-    backgroundColor: "#FEF2F2",
-    padding: 16,
-    borderRadius: 10,
+  sectionBody: {
+    padding: spacing.xl,
   },
 
-  errorText: {
-    color: "#DC2626",
-    fontSize: 13,
+  resultBar: {
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    backgroundColor: colors.surfaceMuted,
   },
-
-  retryButton: {
-    alignSelf: "flex-start",
-    marginTop: 12,
-  },
-
-  retryText: {
-    color: "#2563EB",
-    fontWeight: "800",
+  resultText: {
     fontSize: 12,
-  },
-
-  emptyState: {
-    alignItems: "center",
-    paddingVertical: 35,
-  },
-
-  emptyTitle: {
-    fontSize: 15,
-    fontWeight: "800",
-    color: "#334155",
-  },
-
-  emptyDescription: {
-    fontSize: 12,
-    color: "#94A3B8",
-    marginTop: 6,
-  },
-
-  resultCount: {
-    color: "#94A3B8",
-    fontSize: 11,
-    marginTop: 12,
-    textAlign: "right",
-  },
-
-  footer: {
-    textAlign: "center",
-    color: "#94A3B8",
-    fontSize: 11,
-    marginTop: 35,
+    color: colors.textMuted,
   },
 });

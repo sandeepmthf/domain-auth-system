@@ -1,10 +1,8 @@
 
-import axios from "axios";
 import { getIdToken } from "firebase/auth";
 import { auth } from "../config/firebase";
 
-const API_URL =
-  process.env.EXPO_PUBLIC_API_URL || "http://localhost:5000/api";
+import apiClient, { API_URL } from "./apiClient";
 
 // Get authorization headers using the current Firebase session
 const getAuthHeaders = async () => {
@@ -27,7 +25,7 @@ export const fetchAllUsers = async () => {
   try {
     const headers = await getAuthHeaders();
 
-    const response = await axios.get(
+    const response = await apiClient.get(
       `${API_URL}/admin/users`,
       { headers }
     );
@@ -46,7 +44,7 @@ export const updateUserRole = async (userId, role) => {
   try {
     const headers = await getAuthHeaders();
 
-    const response = await axios.patch(
+    const response = await apiClient.patch(
       `${API_URL}/admin/users/${userId}/role`,
       { role },
       { headers }
@@ -66,7 +64,7 @@ export const updateUserStatus = async (userId, isActive) => {
   try {
     const headers = await getAuthHeaders();
 
-    const response = await axios.patch(
+    const response = await apiClient.patch(
       `${API_URL}/admin/users/${userId}/status`,
       { isActive },
       { headers }
